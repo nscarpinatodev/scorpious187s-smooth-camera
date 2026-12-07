@@ -16,7 +16,8 @@ declare module "fvtt-types/configuration" {
         "scorpious187s-smooth-camera.cameraZoomSpeed": number;
     }
 
-    // V13/V14: _constrainView returns Omit<CanvasViewPosition, "level">
+    // Canvas#_constrainView is @internal in core, so it is absent from the
+    // published types. It returns Omit<CanvasViewPosition, "level">.
     interface Canvas {
         _constrainView: (config: {
             x?: number;
@@ -30,13 +31,6 @@ declare module "fvtt-types/configuration" {
         interface ViewPosition {
             __aerisInternal?: boolean;
         }
-    }
-}
-
-// V13/V14: also augment the top-level CanvasViewPosition if fvtt-types exposes it
-declare global {
-    interface CanvasViewPosition {
-        __aerisInternal?: boolean;
     }
 }
 

@@ -4,6 +4,9 @@ import { getCameraPanSpeed } from "./settings/cameraPanSpeed";
 let _tickerCallback: ((deltaFrame: number) => void) | null = null;
 let _targetPos: { x: number; y: number } | null = null;
 let _lastMousePos: { x: number; y: number } | undefined = undefined;
+// The MouseInteractionManager allocates a fresh interactionData object for
+// every drag workflow, so its identity tells us when a new drag has begun.
+let _dragData: unknown = undefined;
 
 export function killCustomPan() {
     if (_tickerCallback) {
@@ -45,8 +48,8 @@ export function setupCanvasResetOrigin() {
 
 export function _onDragRightMove(
     this: Canvas,
-    // V13/V14: event type broadened to FederatedEvent<UIEvent | PixiTouch>;
-    // cast to FederatedPointerEvent to access pointer-specific properties at runtime
+    // Declared as a generic FederatedEvent by core; it is a pointer event at
+    // runtime, so cast to reach the pointer-specific properties.
     event: PIXI.FederatedEvent<UIEvent | PIXI.PixiTouch>
 ) {
     if (!canvas!.app || !canvas!.stage) return;
@@ -56,6 +59,14 @@ export function _onDragRightMove(
     const globalY = pointerEvent.globalY;
     const movementX = pointerEvent.movementX;
     const movementY = pointerEvent.movementY;
+
+    // A new drag workflow must never measure from where the previous one
+    // ended (e.g. if its pointerup was swallowed), or the view would jump.
+    const dragData = (event as { interactionData?: unknown }).interactionData;
+    if (dragData !== _dragData) {
+        _dragData = dragData;
+        _lastMousePos = undefined;
+    }
 
     _lastMousePos ??= {
         x: globalX - movementX,
@@ -74,31 +85,33 @@ export function _onDragRightMove(
 
     killCustomWheel();
 
-    // PIXI v8: ObservablePoint no longer exposes ._x / ._y; use .x / .y
-    if (_targetPos) {
-        _targetPos.x -=
-            (mousePosWorld.x - _lastMousePos.x) / canvas!.stage.scale.x;
-        _targetPos.y -=
-            (mousePosWorld.y - _lastMousePos.y) / canvas!.stage.scale.y;
-    } else {
-        _targetPos = {
-            x:
-                canvas!.stage.pivot.x -
-                (mousePosWorld.x - _lastMousePos.x) / canvas!.stage.scale.x,
-            y:
-                canvas!.stage.pivot.y -
-                (mousePosWorld.y - _lastMousePos.y) / canvas!.stage.scale.y,
-        };
-    }
+    const base = _targetPos ?? canvas!.stage.pivot;
+
+    // Keep the target inside the area the canvas can actually reach. An
+    // unreachable target would leave the ticker panning forever and force the
+    // user to drag back through a dead zone before the view moved again.
+    const constrained = canvas!._constrainView({
+        x: base.x - (mousePosWorld.x - _lastMousePos.x) / canvas!.stage.scale.x,
+        y: base.y - (mousePosWorld.y - _lastMousePos.y) / canvas!.stage.scale.y,
+    });
+    _targetPos = { x: constrained.x, y: constrained.y };
 
     _lastMousePos = mousePosWorld;
+
+    // Reset Token tab cycling, as the core handler does
+    const tokens = canvas!.tokens as { _tabIndex?: number | null } | undefined;
+    if (tokens) tokens._tabIndex = null;
 
     if (_tickerCallback) return;
 
     _tickerCallback = () => {
-        const delta = (canvas!.app!.ticker.deltaMS || 16.666) / 1000;
+        // The scene may be torn down while the animation is still running
+        if (!canvas!.ready || !_targetPos || !canvas!.stage) {
+            killCustomPan();
+            return;
+        }
 
-        if (!_targetPos || !canvas!.stage) return;
+        const delta = (canvas!.app!.ticker.deltaMS || 16.666) / 1000;
 
         const curX = canvas!.stage.pivot.x;
         const curY = canvas!.stage.pivot.y;

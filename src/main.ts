@@ -20,6 +20,13 @@ Hooks.once("canvasReady", () => {
     if (isSmoothCameraEnabled()) setupCanvasResetOrigin();
 });
 
+// Never let an animation outlive the scene it was started on: canvas.pan
+// throws once the scene is gone, which would repeat on every ticker frame.
+Hooks.on("canvasTearDown", () => {
+    killCustomPan();
+    killCustomWheel();
+});
+
 Hooks.once("ready", () => {
     if (!isSmoothCameraEnabled()) return;
 

@@ -27,8 +27,8 @@ export function _onMouseWheel(event: WheelEvent) {
 
 	if (!mouseWorld) return;
 
-	// event.deltaY is the standard WheelEvent property (negative = scroll up = zoom in)
-	// Foundry may also set event.delta as a normalized alias; deltaY is the safe fallback
+	// Foundry's MouseManager sets event.delta before dispatching (negative = zoom in);
+	// fall back to the native deltaY in case the handler is invoked directly
 	const rawDelta = (event as WheelEvent & { delta?: number }).delta ?? event.deltaY;
 	let dz = rawDelta < 0 ? 1.05 : 0.95;
 
@@ -41,18 +41,26 @@ export function _onMouseWheel(event: WheelEvent) {
 	window.__targetScale = canvas!._constrainView({ scale: targetScale }).scale;
 
 	_tickerCallback = () => {
+		// The scene may be torn down while the animation is still running
+		if (!canvas!.ready || !canvas!.stage) {
+			killCustomWheel();
+			return;
+		}
+
 		// deltaMS is the time since the last tick in milliseconds
 		const delta = (canvas!.app!.ticker.deltaMS || 16.666) / 1000;
 
-		if (!canvas!.stage) return;
-
 		const curScale = canvas!.stage.scale.x;
 
-		const ds = (window.__targetScale ?? canvas!.stage.scale.x) - curScale;
+		const targetScale = window.__targetScale ?? curScale;
+		const ds = targetScale - curScale;
 
 		const factor = 1 - Math.exp(-getCameraZoomSpeed() * delta);
 
-		const newScale = curScale + ds * factor;
+		// Once close enough, land exactly on the target so the zoom limits
+		// (and round values like 1.0) are actually reachable
+		const done = Math.abs(ds) < curScale * 0.002;
+		const newScale = done ? targetScale : curScale + ds * factor;
 
 		const dx =
 			(mouseWorld.x - canvas!.stage.pivot.x) * (1 - curScale / newScale);
@@ -65,9 +73,7 @@ export function _onMouseWheel(event: WheelEvent) {
 			scale: newScale,
 		});
 
-		if (Math.abs(ds) < canvas!.stage.scale.x * 0.01) {
-			killCustomWheel();
-		}
+		if (done) killCustomWheel();
 	};
 
 	// Register and start ticking
